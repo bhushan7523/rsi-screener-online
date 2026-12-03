@@ -5,6 +5,12 @@ so the published file holds no readable data. The browser decrypts it after the
 password is entered. The password comes from the PAGE_PASSWORD environment variable
 (a GitHub Actions secret), never from this file.
 
+"Remember this device": after unlocking, the browser keeps the derived AES key (not
+the password) in localStorage for 24 hours, so that device opens the page without
+asking again. The salt is fixed so the key stays the same across the daily rebuilds;
+a fresh random IV is still used for every build. Changing PAGE_PASSWORD (or SALT)
+signs out every remembered device.
+
 Usage: PAGE_PASSWORD=... python lock_page.py dashboard.html site/index.html
 """
 
@@ -20,6 +26,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 ITERATIONS = 250_000
+# Fixed (not secret) so remembered keys keep working after each daily rebuild.
+SALT = b"rsi-screener-online/remember-v1"
 
 PAGE = r"""<!DOCTYPE html>
 <html lang="en">
@@ -38,6 +46,8 @@ p{margin:0;color:var(--muted);font-size:13px}
 input,button{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 button{background:var(--fg);color:var(--bg);border-color:var(--fg);cursor:pointer;font-weight:600}
 #err{color:var(--bad);min-height:1.2em}
+.rem{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;cursor:pointer}
+.rem input{padding:0;margin:0;width:16px;height:16px;accent-color:var(--fg)}
 </style>
 </head>
 <body>
@@ -45,32 +55,54 @@ button{background:var(--fg);color:var(--bg);border-color:var(--fg);cursor:pointe
   <h1>RSI Screener</h1>
   <p>Enter the password to view the dashboard.</p>
   <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+  <label class="rem"><input id="rem" type="checkbox" checked> Remember this device for 24 hours</label>
   <button type="submit">Open</button>
   <p id="err"></p>
 </form>
 <script>
 (() => {
 const SALT="__SALT__", IV="__IV__", DATA="__DATA__", ITER=__ITER__;
+const STORE = "rsi-remember", DAY = 24 * 60 * 60 * 1000;
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function unlock(pw) {
+const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function deriveKey(pw) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt:b64(SALT), iterations:ITER, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", salt:b64(SALT), iterations:ITER, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, true, ["decrypt"]);
+}
+async function decrypt(key) {
   const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(IV)}, key, b64(DATA));
   return new TextDecoder().decode(plain);
 }
-async function open(pw, remember) {
-  const html = await unlock(pw);
-  if (remember) { try { sessionStorage.setItem("rsi-pw", pw); } catch (e) {} }
-  document.open(); document.write(html); document.close();
-}
+function show(html) { document.open(); document.write(html); document.close(); }
+function forget() { try { localStorage.removeItem(STORE); } catch (e) {} }
+try { sessionStorage.removeItem("rsi-pw"); } catch (e) {}  // old tab-only copy of the password
 document.getElementById("f").addEventListener("submit", async e => {
   e.preventDefault();
   const err = document.getElementById("err"); err.textContent = "Checking…";
-  try { await open(document.getElementById("pw").value, true); }
-  catch (x) { err.textContent = "Wrong password."; }
+  let key, html;
+  try { key = await deriveKey(document.getElementById("pw").value); html = await decrypt(key); }
+  catch (x) { err.textContent = "Wrong password."; return; }
+  forget();
+  if (document.getElementById("rem").checked) {
+    try {
+      const raw = await crypto.subtle.exportKey("raw", key);
+      localStorage.setItem(STORE, JSON.stringify({k: toB64(raw), until: Date.now() + DAY}));
+    } catch (x) {}
+  }
+  show(html);
 });
-(async () => { let saved = null; try { saved = sessionStorage.getItem("rsi-pw"); } catch (e) {}
-  if (saved) { try { await open(saved, false); } catch (e) {} } })();
+(async () => {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) {}
+  if (!saved || !saved.k || !(saved.until > Date.now())) { if (saved) forget(); return; }
+  try {
+    const key = await crypto.subtle.importKey("raw", b64(saved.k), "AES-GCM", false, ["decrypt"]);
+    const html = await decrypt(key);
+    // document.open() is ignored while the page is still loading, so wait for it.
+    if (document.readyState === "loading") await new Promise(r => document.addEventListener("DOMContentLoaded", r, {once: true}));
+    show(html);
+  } catch (e) { forget(); }  // password changed since: ask again
+})();
 })();
 </script>
 </body>
@@ -79,7 +111,7 @@ document.getElementById("f").addEventListener("submit", async e => {
 
 
 def lock(html: str, password: str) -> str:
-    salt, iv = os.urandom(16), os.urandom(12)
+    salt, iv = SALT, os.urandom(12)
     key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=ITERATIONS).derive(password.encode())
     data = AESGCM(key).encrypt(iv, html.encode("utf-8"), None)
     enc = lambda b: base64.b64encode(b).decode()
