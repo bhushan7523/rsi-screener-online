@@ -7,7 +7,9 @@ import os
 import re
 from datetime import datetime
 
-LAYOUT_VERSION = "13"  # bump when the page design changes
+from brand import HEAD_ICONS, LOGO_CSS, LOGO_TILE
+
+LAYOUT_VERSION = "17"  # bump when the page design changes
 
 TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
@@ -16,9 +18,14 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="rsi-layout" content="__LAYOUT__">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RSI Screener · __DATE__</title>
+<script>try{const t=JSON.parse(localStorage.getItem("rsi-screener:theme"));if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+__ICONS__
 <style>
-:root{--bg:#f7f7f5;--panel:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e4e3de;--ok:#1f8a4c;--bad:#c2410c;--mid:#8a8a84;--okbg:rgba(31,138,76,.08);--badbg:rgba(194,65,12,.08)}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--panel:#1f1f1d;--fg:#ededea;--muted:#a3a39d;--line:#34342f;--ok:#4ade80;--bad:#fb923c;--mid:#8f8f88;--okbg:rgba(74,222,128,.08);--badbg:rgba(251,146,60,.09)}}
+__LOGOCSS__
+:root{--bg:#f7f7f5;--panel:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e4e3de;--ok:#1f8a4c;--bad:#c2410c;--mid:#8a8a84;--okbg:rgba(31,138,76,.08);--badbg:rgba(194,65,12,.08);color-scheme:light}
+/* Theme: follows the device until the viewer picks Light or Dark (saved on this device). */
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#161615;--panel:#1f1f1d;--fg:#ededea;--muted:#a3a39d;--line:#34342f;--ok:#4ade80;--bad:#fb923c;--mid:#8f8f88;--okbg:rgba(74,222,128,.08);--badbg:rgba(251,146,60,.09);color-scheme:dark}}
+:root[data-theme=dark]{--bg:#161615;--panel:#1f1f1d;--fg:#ededea;--muted:#a3a39d;--line:#34342f;--ok:#4ade80;--bad:#fb923c;--mid:#8f8f88;--okbg:rgba(74,222,128,.08);--badbg:rgba(251,146,60,.09);color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 .wrap{max-width:1180px;margin:0 auto;padding:28px 20px 48px;display:flex;flex-direction:column;gap:20px}
@@ -80,10 +87,51 @@ th.num,td.num{text-align:right}
 .favmsg{font-size:12px;color:var(--bad);min-height:1em}
 .empty{color:var(--muted);font-size:14px;padding:6px 0}
 .search{position:relative}
-.search input{width:100%;font:inherit;font-size:16px;padding:12px 14px 12px 40px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
-.search input:focus{outline:none;border-color:var(--fg)}
-.search .ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
-.results{margin-top:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.sbar{position:relative;display:flex;align-items:center;height:52px;border-radius:999px;border:1px solid var(--line);background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.05),0 2px 8px rgba(0,0,0,.04);transition:border-color .15s,box-shadow .15s}
+.sbar:hover{border-color:var(--mid)}
+.sbar:focus-within{border-color:var(--fg);box-shadow:0 0 0 4px color-mix(in srgb,var(--fg) 12%,transparent)}
+.search input{flex:1;min-width:0;height:100%;font:inherit;font-size:16px;padding:0 8px 0 50px;border:0;border-radius:999px;background:transparent;color:var(--fg);outline:none;-webkit-appearance:none;appearance:none}
+.search input::placeholder{color:var(--muted)}
+.search input::-webkit-search-cancel-button{display:none}
+.search .ic{position:absolute;left:18px;top:50%;transform:translateY(-50%);width:20px;height:20px;color:var(--muted);pointer-events:none;transition:color .15s}
+.sbar:focus-within .ic{color:var(--fg)}
+.search .clr{display:none;flex:none;width:32px;height:32px;margin-right:10px;border:0;border-radius:50%;background:var(--bg);color:var(--muted);cursor:pointer;place-items:center;padding:0}
+.search .clr:hover{color:var(--fg)}
+.search.has .clr{display:grid}
+.search kbd{flex:none;margin-right:16px;font:600 12px/1 inherit;font-family:inherit;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:4px 7px;background:var(--bg)}
+.search.has kbd,.sbar:focus-within kbd{display:none}
+@media (max-width:640px){.search kbd{display:none}.sbar{height:48px}}
+.results{margin-top:8px;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.08);transform-origin:top center}
+@keyframes resIn{from{opacity:0;transform:translateY(-6px) scale(.985)}}
+.results.opening{animation:resIn .18s cubic-bezier(.2,.8,.2,1)}
+.results.closing{opacity:0;transform:translateY(-4px) scale(.985);transition:opacity .12s ease-in,transform .12s ease-in;pointer-events:none}
+.res{transition:background-color .1s}
+/* Theme switch */
+.topr{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.theme{position:relative;display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+.theme button{position:relative;z-index:1;display:grid;place-items:center;width:34px;height:30px;border:0;border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;transition:color .2s}
+.theme button[aria-pressed=true]{color:var(--bg)}
+.theme .thumb{position:absolute;top:3px;left:3px;width:34px;height:30px;border-radius:999px;background:var(--fg);transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.theme.dark .thumb{transform:translateX(34px)}
+.top{position:relative}
+@media (max-width:640px){.theme{position:absolute;top:0;right:0}.top h1{padding-right:84px}}
+html.theming,html.theming *{transition:background-color .3s ease,border-color .3s ease,color .3s ease!important}
+/* Favourite toast */
+.toast{position:fixed;left:0;right:0;margin:0 auto;width:max-content;bottom:24px;z-index:50;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 32px);padding:12px 14px 12px 16px;border-radius:14px;background:var(--fg);color:var(--bg);font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);opacity:0;transform:translateY(16px) scale(.98);pointer-events:none;transition:opacity .2s ease,transform .25s cubic-bezier(.2,.8,.2,1)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast .tic{flex:none;display:grid;width:24px;height:24px}
+.toast .tic svg{width:24px;height:24px;overflow:visible}
+@keyframes tkIn{0%{transform:scale(0)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+@keyframes tkDraw{to{stroke-dashoffset:0}}
+.toast .tic .bg{transform-origin:12px 12px;animation:tkIn .35s cubic-bezier(.2,.8,.2,1) both}
+.toast .tic .mk{stroke-dasharray:16;stroke-dashoffset:16;animation:tkDraw .28s .2s ease-out forwards}
+.toast .tmsg{min-width:0}
+.toast .tmsg b{font-weight:700}
+.toast button{flex:none;font:600 13px/1 inherit;font-family:inherit;padding:7px 10px;border-radius:8px;border:0;background:color-mix(in srgb,var(--bg) 16%,transparent);color:var(--bg);cursor:pointer}
+.toast button[hidden]{display:none}
+@keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+.star.pop{animation:pop .35s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){.results.opening,.star.pop,.toast .tic .bg,.toast .tic .mk{animation:none}.toast .tic .mk{stroke-dashoffset:0}.results.closing,.toast,.theme .thumb,.res{transition:none}html.theming,html.theming *{transition:none!important}}
 .res{display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--line)}
 .res:first-child{border-top:0}
 .res.hl{background:var(--bg)}
@@ -109,10 +157,14 @@ tr.favrow td{background:rgba(212,160,23,.07)}
 </style>
 </head>
 <body>
+<div class="toast" id="toast" role="status" aria-live="polite"><span class="tic" aria-hidden="true"></span><span class="tmsg" id="toastmsg"></span><button type="button" id="toastundo">Undo</button></div>
 <div class="wrap">
   <header class="top">
-    <div><h1>RSI Screener</h1><p class="sub" id="summary"></p></div>
+    <div><h1 class="logo">__LOGO__RSI Screener</h1><p class="sub" id="summary"></p></div>
+    <div class="topr">
+    <div class="theme" id="theme" role="group" aria-label="Colour theme"><span class="thumb" aria-hidden="true"></span><button type="button" data-t="light" aria-label="Light theme" title="Light"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button type="button" data-t="dark" aria-label="Dark theme" title="Dark"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></div>
     <div id="rbox" hidden><label class="rstat" style="margin:0 8px 0 0">Fetch from <select class="dash-src" id="srcsel"></select></label><button class="refresh" id="refresh" title="Fresh prices for the watchlist (about 20 seconds). Other NSE stocks keep the date of their last full load.">Refresh data</button> <button class="refresh" id="refreshall" title="Reload every NSE stock from Yahoo (10 to 20 minutes)">Refresh all NSE</button><div class="rstat" id="rstat">Last fetched __GENERATED__</div></div>
+    </div>
   </header>
   <section class="panel" id="limits" hidden>
     <h2>Data source &amp; limits</h2>
@@ -123,8 +175,12 @@ tr.favrow td{background:rgba(212,160,23,.07)}
     <p class="note" id="limnote" style="margin:10px 0 0">Calls are counted on this Mac and reset at midnight. Yahoo uses 1 call per refresh for all stocks; Tapetide and Angel One use 1 call per stock.</p>
   </section>
   <section class="search" id="searchbox">
-    <span class="ic" aria-hidden="true">⌕</span>
-    <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search all NSE stocks by symbol or company name" aria-label="Search all NSE stocks" aria-controls="results">
+    <div class="sbar">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16.5" y1="16.5" x2="21" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Search NSE stocks by symbol or name" aria-label="Search all NSE stocks" aria-controls="results">
+      <button type="button" class="clr" id="qclear" aria-label="Clear search"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+      <kbd title="Press / to search">/</kbd>
+    </div>
     <div class="results" id="results" role="listbox" hidden></div>
   </section>
   <section class="panel" id="favs">
@@ -290,18 +346,36 @@ function agreeTag(r) {
 
 function starBtn(sym) {
   const b = document.createElement("button"); const on = favs.includes(sym);
-  b.className = "star" + (on ? " on" : ""); b.textContent = on ? "★" : "☆";
+  b.className = "star" + (on ? " on" : ""); b.textContent = on ? "★" : "☆"; b.dataset.sym = sym;
   b.title = on ? "Remove from favourites" : "Add to favourites"; b.setAttribute("aria-label", b.title + ": " + sym);
   b.addEventListener("click", e => { e.stopPropagation(); toggleFav(sym); });
   return b;
 }
 
+let toastT = 0;
+const ICON_OK = '<svg viewBox="0 0 24 24"><circle class="bg" cx="12" cy="12" r="11" fill="#1f9d55"/><path class="mk" d="M7 12.4l3.3 3.3L17.2 8.8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_WARN = '<svg viewBox="0 0 24 24"><circle class="bg" cx="12" cy="12" r="11" fill="#e08a00"/><path class="mk" d="M12 6.8v6.4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17" r="1.4" fill="#fff"/></svg>';
+function toast(html, opts = {}) {
+  const t = document.getElementById("toast"), u = document.getElementById("toastundo");
+  // Re-inserting the SVG restarts its animation for every new message.
+  t.querySelector(".tic").innerHTML = opts.warn ? ICON_WARN : ICON_OK;
+  document.getElementById("toastmsg").innerHTML = html;
+  t.classList.toggle("warn", !!opts.warn);
+  u.hidden = !opts.undo; u.onclick = opts.undo ? () => { hideToast(); opts.undo(); } : null;
+  clearTimeout(toastT); t.classList.add("show");
+  toastT = setTimeout(hideToast, opts.undo ? 4000 : 3000);
+}
+function hideToast() { clearTimeout(toastT); document.getElementById("toast").classList.remove("show"); }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+function saveFavs(next) { favs = next; store.set("favs", favs); summary(); renderFavs(); table(); chart(); search(); }
 function toggleFav(sym) {
-  const msg = document.getElementById("favmsg"); msg.textContent = "";
-  if (favs.includes(sym)) favs = favs.filter(s => s !== sym);
-  else if (favs.length >= MAX_FAVS) { msg.textContent = `You can keep up to ${MAX_FAVS} favourites. Remove one first.`; return; }
-  else favs.push(sym);
-  store.set("favs", favs); summary(); renderFavs(); table(); chart(); search();
+  document.getElementById("favmsg").textContent = "";
+  const before = favs.slice(), had = favs.includes(sym);
+  if (!had && favs.length >= MAX_FAVS) { toast(`You can keep up to ${MAX_FAVS} favourites. Remove one first.`, {warn: true}); return; }
+  saveFavs(had ? favs.filter(s => s !== sym) : favs.concat(sym));
+  if (!had) document.querySelectorAll(`.star.on[data-sym="${CSS.escape(sym)}"]`).forEach(b => b.classList.add("pop"));
+  toast(had ? `<b>${esc(sym)}</b> removed from favourites` : `<b>${esc(sym)}</b> added to favourites`,
+        {undo: () => saveFavs(before)});
 }
 
 function gaugeRow(label, v, sig) {
@@ -417,13 +491,24 @@ function tfv(label, v, sig) {
   if (sig) { const p = document.createElement("span"); p.className = "pill sm " + sig; p.textContent = sig; w.appendChild(p); }
   return w;
 }
+let resCloseT = 0;
+const CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function search() {
   const q = document.getElementById("q").value.trim(), box = document.getElementById("results");
+  document.getElementById("searchbox").classList.toggle("has", !!document.getElementById("q").value);
+  clearTimeout(resCloseT); box.classList.remove("closing");
+  if (!q) {   // close: fade the list out, then hide it
+    lastHits = [];
+    if (!box.hidden) { box.classList.remove("opening"); box.classList.add("closing");
+      resCloseT = setTimeout(() => { box.hidden = true; box.classList.remove("closing"); box.innerHTML = ""; }, CALM ? 0 : 120); }
+    return;
+  }
   box.innerHTML = "";
-  if (!q) { box.hidden = true; lastHits = []; return; }
   const hits = matches(q); lastHits = hits.slice(0, MAX_RESULTS);
   hl = Math.min(hl, Math.max(lastHits.length - 1, 0));
-  box.hidden = false;
+  if (box.hidden) {   // open: animate only when the list first appears, not on every keystroke
+    box.hidden = false; box.classList.remove("opening"); void box.offsetWidth; box.classList.add("opening");
+  }
   if (!hits.length) { const e = document.createElement("div"); e.className = "resmore"; e.textContent = `No NSE stock matches "${q}".`; box.appendChild(e); return; }
   lastHits.forEach((r, i) => {
     const row = document.createElement("div"); row.className = "res" + (i === hl ? " hl" : ""); row.setAttribute("role", "option");
@@ -447,6 +532,12 @@ function closeSearch() { qEl.value = ""; hl = 0; search(); qEl.blur(); }
 // Click anywhere outside the search box: close the results.
 document.addEventListener("click", e => { if (qEl.value && !document.getElementById("searchbox").contains(e.target)) closeSearch(); });
 qEl.addEventListener("input", () => { hl = 0; search(); });
+document.getElementById("qclear").addEventListener("click", () => { qEl.value = ""; hl = 0; search(); qEl.focus(); });
+// "/" anywhere on the page (outside a text field) jumps to the search bar.
+document.addEventListener("keydown", e => {
+  const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); qEl.focus(); }
+});
 qEl.addEventListener("keydown", e => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (lastHits.length) { hl = (hl + (e.key === "ArrowDown" ? 1 : -1) + lastHits.length) % lastHits.length; search(); } }
   else if (e.key === "Enter" && lastHits[hl]) { e.preventDefault(); toggleFav(lastHits[hl].symbol); closeSearch(); }
@@ -475,7 +566,22 @@ document.querySelectorAll("th[data-k]").forEach(th => th.addEventListener("click
   table();
 }));
 let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(chart, 120); });
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+const darkMQ = window.matchMedia("(prefers-color-scheme: dark)");
+function themeNow() { return document.documentElement.dataset.theme || (darkMQ.matches ? "dark" : "light"); }
+function paintThemeSwitch() {
+  const t = themeNow(), sw = document.getElementById("theme");
+  sw.classList.toggle("dark", t === "dark");
+  sw.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
+}
+document.getElementById("theme").addEventListener("click", e => {
+  const b = e.target.closest("button[data-t]"); if (!b || b.dataset.t === themeNow()) return;
+  const de = document.documentElement;
+  if (!CALM) { de.classList.add("theming"); setTimeout(() => de.classList.remove("theming"), 350); }
+  de.dataset.theme = b.dataset.t; store.set("theme", b.dataset.t);
+  paintThemeSwitch(); render();
+});
+paintThemeSwitch();
+darkMQ.addEventListener("change", () => { paintThemeSwitch(); render(); });
 sortK = K().rsi;
 render();
 function setupControls(d, onRefresh, noteLine) {
@@ -593,6 +699,9 @@ def build_html_from_payload(payload: dict, generated: str | None = None) -> str:
     data_json = json.dumps(payload, default=str).replace("</", "<\\/")
     return (TEMPLATE
             .replace("__LAYOUT__", LAYOUT_VERSION)
+            .replace("__ICONS__", HEAD_ICONS)
+            .replace("__LOGOCSS__", LOGO_CSS)
+            .replace("__LOGO__", LOGO_TILE)
             .replace("__DATA__", data_json)
             .replace("__SOURCE__", payload.get("source", ""))
             .replace("__DATE__", payload.get("asof", ""))

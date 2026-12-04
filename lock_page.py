@@ -25,6 +25,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from brand import HEAD_ICONS, LOGO_CSS, LOGO_TILE
+
 ITERATIONS = 250_000
 # Fixed (not secret) so remembered keys keep working after each daily rebuild.
 SALT = b"rsi-screener-online/remember-v1"
@@ -36,9 +38,12 @@ PAGE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>RSI Screener</title>
+__ICONS__
 <style>
-:root{--bg:#f7f7f5;--panel:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e4e3de;--bad:#c2410c}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--panel:#1f1f1d;--fg:#ededea;--muted:#a3a39d;--line:#34342f;--bad:#fb923c}}
+__LOGOCSS__
+:root{--bg:#f7f7f5;--panel:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e4e3de;--bad:#c2410c;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#161615;--panel:#1f1f1d;--fg:#ededea;--muted:#a3a39d;--line:#34342f;--bad:#fb923c;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#161615;--panel:#1f1f1d;--fg:#ededea;--muted:#a3a39d;--line:#34342f;--bad:#fb923c;color-scheme:dark}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 form{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;width:min(340px,88vw);display:flex;flex-direction:column;gap:12px}
 h1{font:400 26px/1.2 Georgia,serif;margin:0}
@@ -49,6 +54,9 @@ button{background:var(--fg);color:var(--bg);border-color:var(--fg);cursor:pointe
 .rem{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;cursor:pointer}
 .rem input{padding:0;margin:0;width:16px;height:16px;accent-color:var(--fg)}
 button:disabled{opacity:.75;cursor:default}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);margin-top:-2px;padding-top:12px;font-size:12px;color:var(--muted)}
+.foot span{display:flex;align-items:center;gap:5px}
+.foot span:last-child{color:var(--fg)}
 body{transition:opacity .2s ease}
 body.out{opacity:0}
 .bar{height:4px;border-radius:4px;background:var(--line);overflow:hidden;opacity:0;transition:opacity .2s ease}
@@ -63,6 +71,8 @@ html.auto #load{display:flex}
 @media (prefers-reduced-motion:reduce){body,.bar i{transition:none}.shake{animation:none}}
 </style>
 <script>
+// Use the theme picked on the dashboard (Light / Dark), if any.
+try { const t = JSON.parse(localStorage.getItem("rsi-screener:theme")); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
 // A remembered device skips the password box: show the loading bar from the first paint.
 try { const s = JSON.parse(localStorage.getItem("rsi-remember") || "null");
   if (s && s.k && s.until > Date.now()) document.documentElement.classList.add("auto"); } catch (e) {}
@@ -70,16 +80,17 @@ try { const s = JSON.parse(localStorage.getItem("rsi-remember") || "null");
 </head>
 <body>
 <form id="f">
-  <h1>RSI Screener</h1>
+  <h1 class="logo">__LOGO__RSI Screener</h1>
   <p>Enter the password to view the dashboard.</p>
   <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
   <label class="rem"><input id="rem" type="checkbox" checked> Remember this device for 24 hours</label>
   <button type="submit" id="go">Open</button>
   <div class="bar"><i></i></div>
   <p id="err"></p>
+  <div class="foot"><span><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="currentColor" stroke-width="2"/></svg>Private dashboard</span><span>Mr Yogesh Shirsath</span></div>
 </form>
 <div id="load">
-  <h1>RSI Screener</h1>
+  <h1 class="logo">__LOGO__RSI Screener</h1>
   <div class="bar"><i></i></div>
   <p>Loading dashboard…</p>
 </div>
@@ -168,7 +179,8 @@ def lock(html: str, password: str) -> str:
     key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=ITERATIONS).derive(password.encode())
     data = AESGCM(key).encrypt(iv, html.encode("utf-8"), None)
     enc = lambda b: base64.b64encode(b).decode()
-    return (PAGE.replace("__SALT__", enc(salt)).replace("__IV__", enc(iv))
+    page = PAGE.replace("__ICONS__", HEAD_ICONS).replace("__LOGOCSS__", LOGO_CSS).replace("__LOGO__", LOGO_TILE)
+    return (page.replace("__SALT__", enc(salt)).replace("__IV__", enc(iv))
                 .replace("__DATA__", enc(data)).replace("__ITER__", str(ITERATIONS)))
 
 
