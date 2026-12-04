@@ -48,7 +48,25 @@ button{background:var(--fg);color:var(--bg);border-color:var(--fg);cursor:pointe
 #err{color:var(--bad);min-height:1.2em}
 .rem{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;cursor:pointer}
 .rem input{padding:0;margin:0;width:16px;height:16px;accent-color:var(--fg)}
+button:disabled{opacity:.75;cursor:default}
+body{transition:opacity .2s ease}
+body.out{opacity:0}
+.bar{height:4px;border-radius:4px;background:var(--line);overflow:hidden;opacity:0;transition:opacity .2s ease}
+.bar i{display:block;height:100%;width:0;background:var(--fg);border-radius:4px;transition:width 1.4s cubic-bezier(.2,.7,.3,1)}
+.busy .bar{opacity:1}
+#load{display:none;width:min(340px,88vw);flex-direction:column;gap:12px}
+#load .bar{opacity:1}
+html.auto form{display:none}
+html.auto #load{display:flex}
+@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+.shake{animation:shake .35s ease}
+@media (prefers-reduced-motion:reduce){body,.bar i{transition:none}.shake{animation:none}}
 </style>
+<script>
+// A remembered device skips the password box: show the loading bar from the first paint.
+try { const s = JSON.parse(localStorage.getItem("rsi-remember") || "null");
+  if (s && s.k && s.until > Date.now()) document.documentElement.classList.add("auto"); } catch (e) {}
+</script>
 </head>
 <body>
 <form id="f">
@@ -56,9 +74,15 @@ button{background:var(--fg);color:var(--bg);border-color:var(--fg);cursor:pointe
   <p>Enter the password to view the dashboard.</p>
   <input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
   <label class="rem"><input id="rem" type="checkbox" checked> Remember this device for 24 hours</label>
-  <button type="submit">Open</button>
+  <button type="submit" id="go">Open</button>
+  <div class="bar"><i></i></div>
   <p id="err"></p>
 </form>
+<div id="load">
+  <h1>RSI Screener</h1>
+  <div class="bar"><i></i></div>
+  <p>Loading dashboard…</p>
+</div>
 <script>
 (() => {
 const SALT="__SALT__", IV="__IV__", DATA="__DATA__", ITER=__ITER__;
@@ -73,35 +97,64 @@ async function decrypt(key) {
   const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(IV)}, key, b64(DATA));
   return new TextDecoder().decode(plain);
 }
-function show(html) { document.open(); document.write(html); document.close(); }
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// The bar eases towards 85% while the browser works, then fills when the dashboard is ready.
+async function startBar(root) { const i = root.querySelector(".bar i"); i.style.width = "0"; await frame(); i.style.width = "85%"; return i; }
+async function finishBar(i) { i.style.transition = "width .2s ease"; i.style.width = "100%"; if (!calm) await wait(220); }
+async function show(html) {
+  if (!calm) { document.body.classList.add("out"); await wait(200); }   // fade the lock screen out
+  document.open(); document.write(html); document.close();
+  if (calm) return;
+  const de = document.documentElement;                                    // fade the dashboard in
+  de.style.opacity = "0";
+  await frame();
+  de.style.transition = "opacity .3s ease"; de.style.opacity = "1";
+  setTimeout(() => { de.style.removeProperty("opacity"); de.style.removeProperty("transition"); }, 350);
+}
 function forget() { try { localStorage.removeItem(STORE); } catch (e) {} }
 try { sessionStorage.removeItem("rsi-pw"); } catch (e) {}  // old tab-only copy of the password
-document.getElementById("f").addEventListener("submit", async e => {
+$("f").addEventListener("submit", async e => {
   e.preventDefault();
-  const err = document.getElementById("err"); err.textContent = "Checking…";
+  const f = $("f"), go = $("go"), err = $("err");
+  if (go.disabled) return;
+  go.disabled = true; go.textContent = "Unlocking…"; err.textContent = "";
+  f.classList.add("busy");
+  const bar = await startBar(f);
   let key, html;
-  try { key = await deriveKey(document.getElementById("pw").value); html = await decrypt(key); }
-  catch (x) { err.textContent = "Wrong password."; return; }
+  try { key = await deriveKey($("pw").value); html = await decrypt(key); }
+  catch (x) {
+    f.classList.remove("busy"); go.disabled = false; go.textContent = "Open";
+    err.textContent = "Wrong password.";
+    f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
+    $("pw").select(); return;
+  }
   forget();
-  if (document.getElementById("rem").checked) {
+  if ($("rem").checked) {
     try {
       const raw = await crypto.subtle.exportKey("raw", key);
       localStorage.setItem(STORE, JSON.stringify({k: toB64(raw), until: Date.now() + DAY}));
     } catch (x) {}
   }
-  show(html);
+  go.textContent = "Loading dashboard…";
+  await finishBar(bar);
+  await show(html);
 });
 (async () => {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) {}
   if (!saved || !saved.k || !(saved.until > Date.now())) { if (saved) forget(); return; }
   try {
-    const key = await crypto.subtle.importKey("raw", b64(saved.k), "AES-GCM", false, ["decrypt"]);
-    const html = await decrypt(key);
     // document.open() is ignored while the page is still loading, so wait for it.
     if (document.readyState === "loading") await new Promise(r => document.addEventListener("DOMContentLoaded", r, {once: true}));
-    show(html);
-  } catch (e) { forget(); }  // password changed since: ask again
+    const bar = await startBar($("load"));
+    const key = await crypto.subtle.importKey("raw", b64(saved.k), "AES-GCM", false, ["decrypt"]);
+    const html = await decrypt(key);
+    await finishBar(bar);
+    await show(html);
+  } catch (e) { forget(); document.documentElement.classList.remove("auto"); $("pw").focus(); }  // password changed: ask again
 })();
 })();
 </script>
